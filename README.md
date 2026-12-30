@@ -1,8 +1,8 @@
-# Pika Data Collection and Validation Platform
+<h1 align="center">Pika Data Collection and Validation Platform</h1>
 
 <p align="center">
-  <a href="README.md"><img src="assets/languages/en-active.svg" alt="English" width="58" height="21"></a>&nbsp;
-  <a href="README_zh.md"><img src="assets/languages/zh.svg" alt="中文" width="46" height="21"></a><br>
+  <a href="README.md"><img src="assets/languages/en-active.svg" alt="English" width="64" height="23"></a>&nbsp;
+  <a href="README_zh.md"><img src="assets/languages/zh.svg" alt="中文" width="50" height="23"></a><br>
   <img src="assets/pika_overview.gif" width="100%" alt="Pika data collection and validation workflow"><br>
   <em>Data Collection and Validation Workflow</em>
 </p>

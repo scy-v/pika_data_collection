@@ -1,8 +1,8 @@
-# Pika 机器人数据采集与验证平台
+<h1 align="center">Pika 机器人数据采集与验证平台</h1>
 
 <p align="center">
-  <a href="README.md"><img src="assets/languages/en.svg" alt="English" width="58" height="21"></a>&nbsp;
-  <a href="README_zh.md"><img src="assets/languages/zh-active.svg" alt="中文" width="46" height="21"></a><br>
+  <a href="README.md"><img src="assets/languages/en.svg" alt="English" width="64" height="23"></a>&nbsp;
+  <a href="README_zh.md"><img src="assets/languages/zh-active.svg" alt="中文" width="50" height="23"></a><br>
   <img src="assets/pika_overview.gif" width="100%" alt="Pika 机器人数据采集与验证流程概览"><br>
   <em>数据采集与验证流程概览</em>
 </p>

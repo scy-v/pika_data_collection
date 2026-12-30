@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>运动学检查 | Pika</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/kinematics.css">
+<script type="importmap">{"imports":{"three":"/vendor/build/three.module.min.js","three/examples/":"/vendor/examples/"}}</script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+  <symbol id="focus" viewBox="0 0 24 24"><path d="M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4m-8 0H4a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="12" r="4.5"/></symbol>
+  <symbol id="axis" viewBox="0 0 24 24"><path d="M12 3v10l-9 5m9-5 9 5M9 6l3-3 3 3M3 14v4l4 1m14-5v4l-4 1"/></symbol>
+  <symbol id="arm" viewBox="0 0 36 36"><path d="m7 30 .9-3.8a2 2 0 0 1 2-1.5h6a2 2 0 0 1 2 1.5l1 3.8M4 30h18M9.8 24 5.3 13m9.5 11.5L10.5 13m.7-4.7 10-3.3m-9.4 7.9 10.3-3.6m3.3.2 2 5.7m-3.3 6.5-.8-4.6 6.7-2.3 2.2 4.1"/><circle cx="8" cy="11" r="3.7"/><circle cx="23.6" cy="7.3" r="3.15"/></symbol>
+</svg>
+<main>
+  <div id="stage">
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 34 36" aria-hidden="true">
+          <path fill="#71b7aa" d="M1 9 17 0l15.5 8.8-8 4.6L17 9.2 9 13.7z"/>
+          <path fill="#216d67" d="m1 9 8 4.7v21.5l-8-4.7z"/>
+          <path fill="#154d4a" d="M9 13.7 17 9.2v9.2l-8 4.5z"/>
+          <path fill="#369185" d="m9 23 23.5-14.2v9.5L9 31.9z"/>
+        </svg>
+        PIKA
+      </div>
+      <h1>运动学检查</h1>
+    </header>
+    <div id="view-picker">
+      <button id="view-toggle" aria-label="切换视角" title="切换视角" aria-controls="view-options" aria-expanded="false">
+        <svg class="icon" aria-hidden="true"><use href="#box"/></svg>
+      </button>
+      <div id="view-options" class="views" role="group" aria-label="相机视角" hidden>
+        <button data-view="overview" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#box"/></svg>全景</button>
+        <button data-view="close"><svg class="icon" aria-hidden="true"><use href="#focus"/></svg>末端</button>
+        <button data-view="top"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>俯视</button>
+      </div>
+    </div>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+    <div id="notice" class="busy" role="status">正在加载双臂模型…</div>
+    <div id="report" role="status"></div>
+    <div id="playback" hidden>
+      <div class="transport">
+        <div id="nav">
+          <button id="prev" aria-label="上一帧" title="上一帧"><svg viewBox="0 0 16 16"><path d="M2 2h2v12H2zM14 2v12L5 8z"/></svg></button>
+          <button id="play" aria-label="播放"><svg viewBox="0 0 16 16"><path d="M3 1v14L15 8z"/></svg></button>
+          <button id="next" aria-label="下一帧" title="下一帧"><svg viewBox="0 0 16 16"><path d="M12 2h2v12h-2zM2 2v12l9-6z"/></svg></button>
+        </div>
+        <div class="timeline">
+          <div class="row clock">
+            <span><b id="time"></b><span id="duration"></span></span>
+            <span><b id="frame">1</b><span id="count"></span></span>
+          </div>
+          <div id="range"><div id="track"><div id="elapsed"></div></div><input id="scrub" type="range" value="0" min="0" aria-label="选择帧"></div>
+        </div>
+        <div class="modes">
+          <label class="speed">
+            <select id="speed" aria-label="播放速度" title="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </label>
+          <label class="loop" title="循环播放">
+            <input type="checkbox" id="loop" aria-label="循环播放" checked>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 2 4 4-4 4m4-4H7a4 4 0 0 0-4 4v2m6 10-4-4 4-4m-4 4h12a4 4 0 0 0 4-4v-2"/></svg>
+          </label>
+        </div>
+        <div class="scene-tools">
+          <label class="legend" title="显示或隐藏目标轨迹">
+            <input type="checkbox" id="paths" checked aria-label="目标轨迹">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg>
+            <span class="path-name">目标轨迹</span>
+            <span class="swatch"><i></i>左臂</span>
+            <span class="swatch right"><i></i>右臂</span>
+          </label>
+          <button id="expand" aria-label="窗口内全屏" aria-pressed="false">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <aside aria-label="运动学检查面板">
+    <section class="record">
+      <div class="record-id"><h2 id="episode">离线求解</h2><small id="rate"></small></div>
+      <div id="task"></div>
+      <progress id="progress" aria-label="求解进度"></progress>
+    </section>
+    <section id="inspection">
+      <div class="row">
+        <h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5v6c0 5 3 8 8.5 11 5.5-3 8.5-6 8.5-11V5zM8 11.5l3 3 5-5"/></svg>双臂检查</h2>
+        <span class="badge" id="status">准备中</span>
+      </div>
+      <div class="row totals"><span>通过帧数</span><span id="summary">—</span></div>
+      <div class="arm-cards">
+        <div><svg class="icon" aria-hidden="true"><use href="#arm"/></svg><div>左臂<b id="left-result">—</b></div></div>
+        <div class="right"><svg class="icon" aria-hidden="true"><use href="#arm"/></svg><div>右臂<b id="right-result">—</b></div></div>
+      </div>
+      <button id="jump" hidden>定位下一个异常帧<span>→</span></button>
+      <details class="sub"><summary>当前帧详情</summary>
+        <table id="solutions">
+          <thead><tr><th>当前帧</th><th><i class="dot teal"></i>左臂</th><th><i class="dot violet"></i>右臂</th></tr></thead>
+          <tbody id="results">
+            <tr><th>逆解</th><td>—</td><td>—</td></tr>
+            <tr><th>位置 / mm</th><td>—</td><td>—</td></tr>
+            <tr><th>姿态 / °</th><td>—</td><td>—</td></tr>
+            <tr title="采集开度超出 URDF 范围时，回放和自碰撞检查使用模型限位，原始开度保留。"><th>夹爪开度</th><td>—</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </details>
+    </section>
+    <section id="frame-card">
+      <div class="row">
+        <h2><svg class="icon" aria-hidden="true"><use href="#axis"/></svg>坐标系</h2>
+        <input type="checkbox" id="axes" aria-label="显示全部坐标系" title="显示或隐藏全部坐标系">
+      </div>
+      <div class="frame-list">
+        <label><input type="checkbox" id="origin-world">原世界系</label>
+        <label><input type="checkbox" id="origin-anchor">参考世界系</label>
+        <label><input type="checkbox" id="origin-base"><span id="link-name">pedestal</span></label>
+        <label><input type="checkbox" id="origin-tcp">左右 TCP</label>
+      </div>
+      <details class="sub config">
+        <summary>参考世界系位姿<small id="offset"></small></summary>
+        <div id="reference"></div>
+        <div class="row"><span>XYZ / cm</span><output id="xyz">—</output></div>
+        <div class="row"><span>RPY / °</span><output id="rpy">—</output></div>
+      </details>
+    </section>
+    <details id="angles">
+      <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V8m6 10V3m6 15V9m6 9V5"/></svg>双臂关节角</summary>
+      <table id="joint-table">
+        <thead><tr><th>关节</th><th>左臂 / °</th><th>右臂 / °</th></tr></thead>
+        <tbody id="joints"></tbody>
+      </table>
+    </details>
+  </aside>
+</main>
+<script type="module" src="/kinematics.js"></script>
+</body>
+</html>

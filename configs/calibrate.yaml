@@ -1,0 +1,5 @@
+visualize: true  # 打开基站校准网页
+record_video: false  # 网页就绪后自动录制到 data/videos/
+# 从 Pika 世界 +Y 轴转到桌沿，逆时针为正，范围 [-90, 90)。校准稳定后自动更新。
+# 旧示例数据采用 -45° 估计值。
+table_edge_angle_deg: -45.3723

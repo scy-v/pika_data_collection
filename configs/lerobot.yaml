@@ -1,0 +1,6 @@
+# 参数说明见 docs/lerobot_zh.md
+datasetDir: data/pick_up_the_cup_20261230_085215  # 已同步的任务或单个 episode 目录
+outputDir: null        # 默认 data/lerobot/任务目录名_相机类型
+fps: 30
+rgbCamera: fisheye       # depth 使用 D405 彩色图，fisheye 使用鱼眼图
+task: null             # 默认读取 instructions.json，旧数据可填英文指令覆盖

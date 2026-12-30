@@ -1,0 +1,6 @@
+# 参数说明见 docs/sync_zh.md
+project: data_tools
+type: multi_pika       # 与采集时的设备类型一致
+datasetDir: data/pick_up_the_cup_20261230_085215
+episodeIndex: -1       # -1 同步全部，0 只同步 episode0
+timeDiffLimit: 0.03    # 秒

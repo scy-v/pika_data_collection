@@ -1,0 +1,12 @@
+.venv/
+.cache/
+.ruff_cache/
+.vscode/settings.json
+.ros/
+third_party/
+data/
+__pycache__/
+*.egg-info/
+/build/
+dist/
+configs/devices.yaml

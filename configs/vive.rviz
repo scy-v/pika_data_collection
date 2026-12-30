@@ -1,0 +1,65 @@
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+  - Class: rviz/Views
+    Name: Views
+    Expanded:
+      - /Current View1
+      - /Current View1/Focal Point1
+Preferences:
+  PromptSaveOnExit: false
+Visualization Manager:
+  Class: ""
+  Enabled: true
+  Global Options:
+    Fixed Frame: base_link
+    Background Color: 38; 42; 49
+    Frame Rate: 30
+  Displays:
+    - Class: rviz/Grid
+      Name: Grid
+      Enabled: true
+      Plane: XY
+      Plane Cell Count: 20
+      Cell Size: 0.2
+      Color: 142; 157; 176
+      Alpha: 0.35
+    - Class: rviz/TF
+      Name: TF
+      Enabled: true
+      Frames:
+        All Enabled: true
+      Show Names: true
+      Show Axes: true
+      Show Arrows: true
+      Marker Scale: 0.5
+      Frame Timeout: 3
+  Tools:
+    - Class: rviz/Interact
+    - Class: rviz/MoveCamera
+    - Class: rviz/Select
+    - Class: rviz/FocusCamera
+    - Class: rviz/Measure
+  Views:
+    Current:
+      Class: rviz/Orbit
+      Name: Current View
+      Target Frame: <Fixed Frame>
+      Distance: 0.96
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0.06
+      Pitch: 0.75
+      Yaw: 5.48
+      Near Clip Distance: 0.01
+Window Geometry:
+  QMainWindow State: 000000ff00000000fd00000001000000000000000000000000fc0200000002fb000000100044006900730070006c0061007900730000000000ffffffff0000001700fffffffb0000000a005600690065007700730000000000ffffffff0000001700ffffff000005000000032000000004000000040000000800000008fc00000000
+  Hide Left Dock: true
+  Hide Right Dock: true
+  Displays:
+    collapsed: true
+  Views:
+    collapsed: true
+  Width: 1280
+  Height: 800

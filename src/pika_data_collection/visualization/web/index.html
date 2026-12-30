@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pika | 机器人模型</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{"imports":{"three":"/vendor/build/three.module.min.js","three/examples/":"/vendor/examples/"}}
+</script>
+<body>
+<main id="stage" aria-label="机器人三维视图"></main>
+<header>
+  <div class="brand"><svg width="27" height="30" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M14 2 26 9 14 16 2 9Z M2 9v13l12 6V16 M26 9v8l-12 7 M8 13v12"/></svg>PIKA <span>模型预览</span></div>
+  <nav class="panel" aria-label="选择模型"><button data-model="mobile_dual_ur5e" aria-pressed="true">双臂 UR5e</button><button data-model="pika_sense">Pika Sense</button></nav>
+</header>
+<div id="status" role="status">正在加载模型…</div>
+<section id="frames" class="panel">
+  <div class="row"><strong>坐标系</strong><span id="legend"><b>X</b> <b>Y</b> <b>Z</b></span></div>
+  <label>参考系<select id="reference"></select></label>
+  <label>目标系<select id="target"></select></label>
+  <div class="values">位置 XYZ <small>mm</small><output id="translation"></output></div>
+  <div class="values">姿态 RPY <small>°</small><output id="rotation"></output></div>
+  <button id="all" aria-pressed="false">全部坐标轴</button>
+  <small>双击坐标轴查看详情</small>
+</section>
+<section id="details" class="panel" hidden>
+  <div class="row"><strong>坐标系详情</strong><button id="closeDetail" aria-label="关闭详情">×</button></div>
+  <h4 id="linkName"></h4>
+  <dl>
+    <dt>父坐标系</dt><dd id="parentName"></dd>
+    <dt>连接关节</dt><dd id="jointName"></dd>
+    <dt>关节类型</dt><dd id="jointType"></dd>
+  </dl>
+  <div id="relative"></div>
+  <div class="values">位置 XYZ <small>mm</small><output id="detailXYZ"></output></div>
+  <div class="values">姿态 RPY <small>°</small><output id="detailRPY"></output></div>
+  <button id="nextFrame" hidden>切换重叠坐标系</button>
+</section>
+<aside class="panel" hidden>
+  <div class="row"><strong>关节调节</strong><button id="resetPose">恢复初始姿态</button></div>
+  <div id="sliders"></div>
+</aside>
+<footer>
+  <section class="panel">
+    <button data-view="home" aria-pressed="true">立体</button><button data-view="front">正视</button><button data-view="side">侧视</button><button data-view="top">俯视</button>
+    <i></i><button id="grid" aria-pressed="true">网格</button><button id="axes" aria-pressed="true">坐标轴</button><button id="joints">关节</button>
+  </section>
+  <small>左键旋转　滚轮缩放　右键平移</small>
+</footer>
+<script type="module" src="model.js"></script>
+</body>
+</html>

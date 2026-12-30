@@ -1,0 +1,28 @@
+[project]
+name = "pika-lerobot-export"
+version = "0.1.0"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "lerobot==0.4.3",
+    "numpy>=1.26,<2.3",
+    "pillow",
+    "torch==2.7.1",
+    "torchvision==0.22.1",
+    "pyarrow<22",
+    "pandas<3",
+    "pyyaml",
+    "rich",
+    "rerun-sdk==0.26.2",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

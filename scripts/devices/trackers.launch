@@ -1,0 +1,4 @@
+<launch>
+  <!-- Use the vendor TF publisher without starting RViz or the cameras. -->
+  <node pkg="pika_locator" type="get_code" name="get_code" required="true" output="log" />
+</launch>

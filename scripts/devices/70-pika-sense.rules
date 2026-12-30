@@ -1,0 +1,10 @@
+# D405 access for the active local desktop user, before 73-seat-late.
+SUBSYSTEM=="usb", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5b", TAG+="uaccess"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b5b", TAG+="uaccess"
+
+# Vive tracker and receiver IDs from AgileX scripts/81-vive.rules.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="2101|2000|1043|2050|2011|2012|2022|2300", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="2000|2101|2012|2022|2300", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0bb4", ATTRS{idProduct}=="2c87|030e", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bb4", ATTRS{idProduct}=="2c87|030e", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="114d", ATTRS{idProduct}=="8328|8200|8a12", TAG+="uaccess"

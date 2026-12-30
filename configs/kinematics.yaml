@@ -1,0 +1,9 @@
+datasetDir: data/pick_up_the_cup_20261230_085215/episode0  # 已同步的单条记录
+visualize: true          # false 只离线检查
+save_result: false      # true 将关节角和检查结果保存到 data/kinematics/
+record_video: false      # 网页就绪后自动录制到 data/videos/
+urdf: urdf/mobile_dual_ur5e/mobile_dual_ur5e.urdf  # 相对于仓库根目录
+reference: pedestal      # 机器人 URDF 中不随关节运动的参考 link
+# 参考世界系在 reference 下的位姿。原点为首帧双手 TCP 中点在桌沿上的投影。
+xyz: [0, -31, 13]        # x, y, z（厘米）
+rpy: [0, 0, 135]         # roll, pitch, yaw（度）

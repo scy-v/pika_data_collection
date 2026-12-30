@@ -1,0 +1,13 @@
+<package format="2">
+  <name>pika_rviz</name>
+  <version>0.1.0</version>
+  <description>Pika Sense sensor preview</description>
+  <maintainer email="maintainer@localhost.local">Pika Data Collection</maintainer>
+  <license>UNSPECIFIED</license>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>tf</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>data_msgs</exec_depend>
+  <exec_depend>rviz</exec_depend>
+</package>

@@ -1,0 +1,15 @@
+# 参数说明见 docs/capture_zh.md
+project: data_tools
+type: multi_pika        # single_pika 或 multi_pika
+useService: true       # false 单次采集，true 双击夹爪连续采集
+visualize: true        # 采集时打开 Rerun 实时预览
+episodeIndex: 0
+datasetDir: data       # 新任务的保存位置
+resume: null           # 续采时填写已有任务目录，如 data/pick_up_the_cup_20261230_085215
+instructions: ["Pick up the cup."]
+camera_fps: 30          # 自动启动相机时的帧率
+hz: 20                  # 低帧率检测阈值
+timeout: 2
+cropTime: 1.0
+
+checkDir: data/pick_up_the_cup_20261230_085215  # 仅用于 check-data

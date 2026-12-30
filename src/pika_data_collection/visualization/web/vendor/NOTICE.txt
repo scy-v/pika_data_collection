@@ -1,0 +1,2 @@
+Three.js 0.170.0 (MIT) https://github.com/mrdoob/three.js
+URDFLoader and URDFClasses from urdf-loader 0.13.1 (Apache-2.0) https://github.com/gkjohnson/urdf-loaders

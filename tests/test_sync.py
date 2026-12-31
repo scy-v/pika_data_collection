@@ -41,7 +41,8 @@ class SyncCommand(TestCase):
                 ros.assert_called_once_with("roslaunch", "data_tools", "run_data_sync.launch",
                                             "project:=data_tools", f"type:={mode}",
                                             f"datasetDir:={self.session}", f"episodeIndex:={index}",
-                                            "timeDiffLimit:=0.03")
+                                            "timeDiffLimit:=0.03", hardware=False, interactive=False,
+                                            dataset=str(self.session))
 
     def test_invalid_settings_do_not_launch(self):
         for key, value in (("project", "other"), ("type", "aloha"), ("datasetDir", "data"),

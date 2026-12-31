@@ -23,11 +23,11 @@ cd pika_data_collection
 
 ## 3. Install project dependencies
 
+- The installer automatically installs and configures Docker, sets up ROS 1 Noetic in an Ubuntu 20.04 container, and installs all project dependencies.
+
 ```bash
 uv run pika install
 ```
-
-- The installer keeps the current RealSense SDK by default. Enter `y` to install 2.55.1, which may overwrite existing files.
 
 ## 4. Configure Pika Sense devices
 
@@ -52,7 +52,7 @@ uv run pika trackers            # Run after reconnecting both devices
 ### 5.2 Run calibration
 
 - Run the command, position the reference Pika Sense using the [calibration rules](docs/calibration_zh.md), and hold it still. Press **Y** to calibrate or **N** to cancel.
-- Calibrate relative to the table edge for the kinematics check in step 10.
+- Calibrate relative to the table edge for the kinematics check in step 10. Position the Pika Sense lower during calibration than at any point during data collection to reduce the risk of automatic floor height adjustments shifting the world coordinate frame.
 
 ```bash
 uv run pika calibrate --force   # First calibration, adding or removing stations, or changing channels

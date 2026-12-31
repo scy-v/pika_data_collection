@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -75,6 +76,26 @@ def _valid_pair(units, codes):
 def wired_trackers(units):
     codes = {side: wired_tracker(units[side]) for side in SIDES}
     return codes if _valid_pair(units, codes) else None
+
+
+def wait_for_trackers(timeout=6):
+    """Wait on the host before Docker snapshots the available USB nodes."""
+    if not CONFIG.is_file():
+        return
+    deadline = time.monotonic() + timeout
+    announced = False
+    while time.monotonic() < deadline:
+        try:
+            if wired_trackers(load_pair()):
+                return
+        except ValueError:
+            # The cameras and serial ports may still be enumerating too.
+            # The binding command validates the final configuration again.
+            pass
+        if not announced:
+            console.print("正在等待左右定位器连接……", style="bright_blue")
+            announced = True
+        time.sleep(0.2)
 
 
 def identify():

@@ -15,7 +15,7 @@ uv run pika lerobot
 | `task` | `null` | 默认使用每条 `instructions.json` 的第一条指令。填写文本可统一指定新转换样本的任务描述。 |
 
 - 旧数据的指令为 `["null"]` 时，请按实际任务设置 `task`，例如 `task: "Pick up the cup."`。转换不会改写原始文件。
-- `uv run pika install` 在 `scripts/lerobot/.venv` 中安装 LeRobot 和 Rerun（Python 3.10）。ROS 继续使用根目录的 Python 3.8 环境。
+- `uv run pika install` 在 `scripts/lerobot/.venv` 中安装 LeRobot 和 Rerun（Python 3.10）。ROS1 在 Ubuntu 20.04 容器内使用 Python 3.8。
 
 ## 数据与续转
 

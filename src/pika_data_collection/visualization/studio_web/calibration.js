@@ -233,7 +233,7 @@ function fitRay([x,y],end,width,height) {
 
 function linework(overlay,boxes) {
   const {ctx,project,width,height}=overlay;
-  const origin=position(ref.tracker), beacon=position(station.pose);
+  const origin=position(ref.imu||ref.tracker), beacon=position(station.pose);
   const flat=beacon.clone().setZ(origin.z);
   const forward=vec(1,0,0).applyQuaternion(rotation(ref.pose)).setZ(0).normalize();
   const heading=Math.atan2(forward.y,forward.x);

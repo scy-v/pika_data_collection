@@ -22,7 +22,7 @@ from pika_data_collection.devices.tracking import TRACKERS_LAUNCH
 from pika_data_collection.common.ui import console
 from pika_data_collection.ros.view import VIEW, launch_file, sense_config
 
-venv = Path(sys.prefix)
+venv = Path(__file__).resolve().parents[2] / ".venv"
 pika = venv / "install"
 for module in (rospy, roslaunch, pcl, ros_numpy):
     if venv not in Path(module.__file__).resolve().parents:

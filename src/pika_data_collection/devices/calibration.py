@@ -1,4 +1,5 @@
 """Format live survive-cli calibration output without touching vendor files."""
+import json
 import math
 import os
 import re
@@ -11,6 +12,7 @@ import tempfile
 import termios
 import time
 import tty
+import uuid
 from collections import defaultdict, deque
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
@@ -22,7 +24,9 @@ from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
 from .binding import CONFIG, SIDES, TRACKER_ID, wired_trackers
+from .calibration_frame import WorldFrame, imu_offset, imu_pose
 from ..common.host import ROOT
+from ..common import docker
 from ..common.ui import SIDE, console
 
 CALIBRATE_CONFIG = ROOT / "configs/calibrate.yaml"
@@ -116,15 +120,24 @@ def tracker_labels():
 
 
 class Monitor:
-    def __init__(self, color, stability=None):
+    def __init__(self, color, stability=None, reuse_world=False):
         self.stability = stability
         self.color = color
         self.labels = tracker_labels()
         self.serials = {}
+        self.offsets = {}
+        self.frame = None
         self.candidate = None
+        self.reuse_world = reuse_world
+        self.cached_stations = {}
         self.angle_saved = False
         self.next_publish = 0.0
         self.clear_scene()
+
+    def reference_pair(self):
+        serial = self.serials.get(self.anchor)
+        if serial and self.reference is not None:
+            return serial, self.reference
 
     def clear_scene(self):
         self.stations = {}
@@ -139,13 +152,17 @@ class Monitor:
 
     def log(self, line):
         fixed = re.search(r"Best object for fixing was (\w+)", line)
-        if fixed:
+        if fixed and self.frame is None:
             self.candidate = fixed[1]
         ref = REFERENCE.search(line)
-        if ref:
+        if ref and self.frame is None:
             self.reference = int(ref[1], 16)
             if self.anchor is None:
                 self.anchor = self.candidate
+            # During refinement libsurvive may emit only the *other* LH_POSE.
+            if self.reference in self.cached_stations:
+                channel, pose = self.cached_stations[self.reference]
+                self.stations.setdefault(channel, (self.reference, pose))
         channel = CHANNEL.search(line)
         if channel:
             self.channels.add(int(channel[1]))
@@ -153,14 +170,17 @@ class Monitor:
             if "MPFIT" in line and "failure" in line:
                 self.stability.reset()
             elif GLOBAL_FIT.search(line):
-                if not self.stability.solved:
+                if not self.stability.solved and self.frame is None:
                     # Discard samples from cached startup or an earlier failed fit.
                     self.clear_scene()
                 self.stability.solved = True
         if "reset" in line.lower() and "calibration" in line.lower():
+            if self.frame is not None:
+                raise ReferenceChanged("定位器已重置，请重新校准。")
             if self.stability is not None:
                 self.stability.reset()
             self.clear_scene()
+            self.cached_stations.clear()
             self.candidate = None
         if self.color:
             def color_error(match):
@@ -184,7 +204,13 @@ class Monitor:
         if event == "CONFIG":
             match = SERIAL.search(payload)
             if match:
+                if self.frame and tag in self.serials and self.serials[tag] != match[1]:
+                    raise ReferenceChanged("定位器已更换，请重新校准。")
                 self.serials[tag] = match[1]
+                try:
+                    self.offsets[match[1]] = imu_offset(json.loads(payload))
+                except (ValueError, KeyError, TypeError, IndexError):
+                    self.offsets.pop(match[1], None)
         elif tag == "SPHERE":
             # A solved scene is recorded as "SPHERE T20_2 ...". CONFIG alone
             # only means the USB device was discovered.
@@ -195,9 +221,15 @@ class Monitor:
                 pose = tuple(map(float, values[:7]))
                 if len(pose) != 7 or not all(map(math.isfinite, pose)) or math.hypot(*pose[3:]) < 0.5:
                     return
+                if self.frame:
+                    pose = self.frame.apply(pose)
                 if event == "LH_POSE":
                     channel = int(tag)
+                    if self.frame and channel in self.stations and self.stations[channel][0] != int(values[7]):
+                        raise ReferenceChanged("基站频道对应的设备已更换，请重新校准。")
                     self.stations[channel] = (int(values[7]), pose)
+                    if self.reuse_world and self.reference is None:
+                        self.cached_stations[int(values[7])] = (channel, pose)
                     # The solver emits the active LH_POSEs just after selecting
                     # its reference. Cached startup poses alone are insufficient.
                     if self.reference is not None:
@@ -225,9 +257,32 @@ class Monitor:
             if station_id == self.reference or channel in self.channels:
                 yield channel, station_id, station
 
+    def confirm(self, now):
+        """Lock the preview transform without restarting the locator or its clock."""
+        active = {serial: pose for serial, _, pose in self.active_senses(now)}
+        serial = self.serials.get(self.anchor)
+        station = next((p for _, sid, p in self.active_stations() if sid == self.reference), None)
+        if serial not in active or station is None or any(
+                tag not in self.poses or now - self.poses[tag][0] > Stability.MAX_GAP for tag in self.solved):
+            raise RuntimeError("定位数据已中断，请保持定位器无遮挡后重试。")
+        if not active.keys() <= self.offsets.keys():
+            raise RuntimeError("未读取到定位器的 IMU 出厂参数，无法确定世界原点。")
+        imus = {s: imu_pose(p, self.offsets[s]) for s, p in active.items()}
+        self.frame = WorldFrame.confirm(imus[serial], station, [p[2] for p in imus.values()])
+        self.poses = {tag: (t, self.frame.apply(p)) for tag, (t, p) in self.poses.items()}
+        self.stations = {ch: (sid, self.frame.apply(p)) for ch, (sid, p) in self.stations.items()}
+        self.stability = Stability()
+        self.stability.solved = True
+        self.next_publish = 0
+        self.color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+    def bearing_origin(self, serial, pose):
+        return imu_pose(pose, self.offsets[serial]) if serial in self.offsets else pose
+
     def snapshot(self, now):
         rows = []
         for serial, side, pose in self.active_senses(now):
+            pose = self.bearing_origin(serial, pose)
             stations = [(station_id != self.reference, channel, *bearing(pose, station))
                         for channel, station_id, station in self.active_stations()]
             if stations:
@@ -249,13 +304,14 @@ class Monitor:
             for serial, side, pose in self.active_senses(now):
                 reference = serial == self.serials.get(self.anchor)
                 tracker = web_pose(pose)
+                origin = self.bearing_origin(serial, pose)
                 root, tcp = sense_poses(tracker)
                 senses.append(dict(serial=serial, side=side, tracker=tracker,
-                                   pose=root, tcp=tcp, reference=reference))
+                                   imu=list(origin[:3]), pose=root, tcp=tcp, reference=reference))
                 if reference and ref_pose is not None:
-                    name, angle = signed_bearing(pose, ref_pose)
+                    name, angle = signed_bearing(origin, ref_pose)
                     target = 45 if "左" in name else -45 if "右" in name else None
-        world = check is not None and ref_pose is not None and bool(senses)
+        world = check is not None and ref_pose is not None and any(s["reference"] for s in senses)
         phase = "preview" if check is None else "solved" if world else "calibrating"
         mm = check.mm if world and check.fresh(self, now) else None
         return dict(phase=phase, world=world, stations=stations, senses=senses,
@@ -315,62 +371,69 @@ def preview_text(rows, anchor):
     return text
 
 
-def command(args):
-    return ["stdbuf", "-oL", "./survive-cli", *args, "--record-stdout",
-            "--no-record-imu", "--no-record-angle", "--no-record-rawlight"]
+@contextmanager
+def locator(args, config=None):
+    name = "pika-locator-" + uuid.uuid4().hex
+    cmd = docker.command("stdbuf", "-oL", "./survive-cli", *args, "--record-stdout",
+                         "--no-record-imu", "--no-record-angle", "--no-record-rawlight",
+                         cwd=ROOT / ".venv/install/lib", config=config, interactive=False, name=name)
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, start_new_session=True) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                # The solver can ignore SIGINT. Let the daemon enforce the stop
+                # deadline even if another Ctrl+C interrupts the Python client.
+                # Only the disposable calibration copy is mounted here.
+                try:
+                    with subprocess.Popen(docker.client("stop", "--time", "1", name),
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                          start_new_session=True):
+                        child.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    subprocess.run(docker.client("kill", name), stdout=subprocess.DEVNULL)
+                    child.kill()
 
 
 @contextmanager
-def preview_process():
-    # Neither a cancelled preview nor the first provisional solve may change
-    # the actual saved world frame. Keep OOTX data in a private copy.
-    with tempfile.TemporaryDirectory(prefix="pika-preview-") as home:
+def staged_config():
+    # libsurvive writes before we can verify the selected devices.
+    with tempfile.TemporaryDirectory(prefix="pika-calibration-") as home:
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         source = config / "libsurvive/config.json"
-        dest = Path(home) / ".config/libsurvive"
-        dest.mkdir(parents=True)
+        dest = Path(home) / "config.json"
         if source.is_file():
-            shutil.copyfile(source, dest / "config.json")
-        env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=str(dest.parent))
-        with subprocess.Popen(command(["--force-calibrate", "--v", "10"]), env=env,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, start_new_session=True) as child:
-            try:
-                yield child
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                    try:
-                        child.wait(timeout=0.6)
-                    except subprocess.TimeoutExpired:
-                        child.kill()
+            shutil.copyfile(source, dest)
+        yield dest, source
 
 
-def preview(studio=None):
+def preview(child, monitor, studio, force):
     def finish(start):
-        # Close both input paths before waiting for the preview process to exit.
+        if start:
+            monitor.confirm(time.monotonic())
+            monitor.publish(studio, time.monotonic())
+            return buffer  # Keep the partial telemetry line across the Y boundary.
         if studio is not None:
-            studio.publish(dict(phase="calibrating" if start else "cancelled", world=False,
-                                stations=[], senses=[]))
-        return start
+            studio.publish(dict(phase="cancelled", world=False, stations=[], senses=[]))
+        return None
 
     section("1/2 校准准备")
-    if "--force-calibrate" in sys.argv[1:]:
-        console.print("强制校准，按 Y 后清除旧基站位姿并重新计算。", style="bright_yellow")
+    if force:
+        console.print("强制校准，重新求解基站位姿。", style="bright_yellow")
     else:
         console.print("普通校准，沿用并修正已有基站位姿。", style="bright_white")
-    section("新建坐标系时的选择规则")
+    section("参考设备选择规则")
     console.print("优先选光敏传感器最多的定位器。\n"
                   "数量相同时，选最先参与求解的定位器。\n"
                   "默认选硬件 ID 最小的有效基站，与频道号无关。",
                   style="bright_white")
     console.print()
-    monitor = Monitor(False)
     fd = sys.stdin.fileno() if sys.stdin.isatty() else None
     settings = termios.tcgetattr(fd) if fd is not None else None
     interactive = console.is_terminal and not console.is_dumb_terminal
     display = Live(console=console, auto_refresh=False) if interactive else nullcontext()
-    with preview_process() as child, display as live:
+    with display as live:
         try:
             inputs = [child.stdout]
             if fd is not None:
@@ -401,7 +464,7 @@ def preview(studio=None):
                     anchor = monitor.serials.get(monitor.anchor)
                     reference = placement_reference(rows, anchor)
                     if reference:
-                        confirmed_view = (monitor.reference, monitor.anchor,
+                        confirmed_view = (monitor.reference_pair(),
                                           tuple(serial for serial, _, _ in rows))
                         deadline = now + 30
                     else:
@@ -530,19 +593,41 @@ def save_table_edge(angle):
         temp.unlink(missing_ok=True)
 
 
-def show_calibration(child, monitor, studio=None, on_stop=None):
+class ReferenceChanged(RuntimeError):
+    pass
+
+
+def save_solution(files, angle, monitor):
+    staged, target = files
+    required = {sid for _, sid, _ in monitor.active_stations()}
+    required.add(monitor.reference)
+    data = monitor.frame.station_config(staged.read_text(), required).encode()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        temp = Path(folder) / "config.json"
+        temp.write_bytes(data)
+        backup = temp.with_suffix(".bak")
+        if target.exists():
+            shutil.copy2(target, backup)
+        temp.replace(target)
+        try:
+            save_table_edge(angle)
+        except BaseException:
+            if backup.exists():
+                backup.replace(target)
+            else:
+                target.unlink(missing_ok=True)
+            raise
+
+
+def show_calibration(child, monitor, studio, should_stop, files, buffer):
     # Poll even when telemetry stops so a previous pass cannot remain on screen.
     interactive = console.is_terminal and not console.is_dumb_terminal
     display = Live(console=console, auto_refresh=False) if interactive else nullcontext()
-    buffer = b""
     next_update = 0
     previous = None
-    stopping = False
     with display as live:
-        while True:
-            if on_stop and studio is not None and not stopping and studio.controls.stop.is_set():
-                stopping = True
-                on_stop(signal.SIGINT, None)
+        while not should_stop():
             if select.select([child.stdout], [], [], 0.1)[0]:
                 chunk = os.read(child.stdout.fileno(), 65536)
                 *lines, buffer = (buffer + chunk).split(b"\n")
@@ -563,10 +648,10 @@ def show_calibration(child, monitor, studio=None, on_stop=None):
             now = time.monotonic()
             if now >= next_update:
                 status = monitor.stability.status(monitor, now)
-                if not monitor.angle_saved and not stopping:
+                if not monitor.angle_saved and not should_stop():
                     angle = table_edge_angle(monitor)
-                    if angle is not None:
-                        save_table_edge(angle)
+                    if angle is not None and monitor.scene(now)["world"]:
+                        save_solution(files, angle, monitor)
                         monitor.angle_saved = True
                         console.print(f"桌沿角度 {angle:+.4f}° 已写入 configs/calibrate.yaml", style="bright_green")
                 if status.plain != previous:
@@ -575,44 +660,50 @@ def show_calibration(child, monitor, studio=None, on_stop=None):
                     else:
                         console.print(status)
                     previous = status.plain
-                next_update = now + (0.25 if live else 1.0)
+                next_update = now + 0.25
             monitor.publish(studio, now)
     if not monitor.angle_saved:
         console.print("未取得稳定的参考定位器姿态，桌沿角度未更新。", style="bright_yellow")
 
 
-def calibrate(args, studio=None):
-    section("2/2 正式校准")
-    console.print("请保持 Pika Sense 静止。下方仅检查静止稳定性，无法验证绝对定位精度。", style="bright_yellow")
-    monitor = Monitor(sys.stdout.isatty() and "NO_COLOR" not in os.environ, Stability())
-    if studio is not None:
-        # Discard the preview immediately. The real solve can reuse a saved
-        # world or choose different devices. Read its own "Best object" event.
-        monitor.publish(studio, time.monotonic())
-    args = [*args, "--v", "10"]  # Best object is needed even without a browser.
+def calibrate(args, studio):
+    force = "--force-calibrate" in args
+    monitor = Monitor(False, reuse_world=not force)
+    # Keep raw station and live poses in the same frame until confirmation.
+    # These overrides apply only to this disposable calibration process.
+    args = [*args, "--v", "10", "--no-gss-auto-floor-height", "--floor-offset", "0"]
     interrupted = False
-    with subprocess.Popen(command(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          stdin=subprocess.DEVNULL,
-                          start_new_session=True) as child:
-        def forward(signum, frame):
-            nonlocal interrupted
-            child.send_signal(signum)
-            if signum == signal.SIGINT:
-                interrupted = True
-                print("\n正在退出校准。若未退出，请再按一次 Ctrl+C。", flush=True)
 
-        old = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
+    def stop(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+
+    def should_stop():
+        return interrupted or (studio is not None and studio.controls.stop.is_set())
+
+    with staged_config() as files, locator(args, files[0].parent) as child:
+        buffer = preview(child, monitor, studio, force)
+        if buffer is None:
+            console.print("已取消，原校准结果不变。", style="bright_yellow")
+            return 0
+        serial, station = monitor.reference_pair()
+        section("2/2 世界坐标系已建立")
+        console.print(f"参考设备：{monitor.labels.get(serial, 'Pika Sense')} {serial} / 基站 {station:08x}",
+                      style="bold bright_green")
+        console.print("请保持 Pika Sense 静止，稳定后自动保存。", style="bright_yellow")
+        old = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)}
         try:
-            show_calibration(child, monitor, studio, forward)
-        except BaseException:
-            child.terminate()
-            raise
+            show_calibration(child, monitor, studio, should_stop, files, buffer)
+        except ReferenceChanged as exc:
+            if not monitor.angle_saved:
+                raise
+            console.print(f"{exc} 保留已保存的校准结果。", style="bright_yellow")
         finally:
             for sig, handler in old.items():
                 signal.signal(sig, handler)
-        code = child.wait()
-        # survive-cli exits with -1 (255) after a user-requested shutdown.
-        return 0 if interrupted and code in (255, -signal.SIGINT) else code
+        if should_stop() or monitor.angle_saved:
+            return 0
+        return child.wait() or 1
 
 
 @contextmanager
@@ -635,20 +726,20 @@ def calibration_studio():
         yield studio
 
 
-def main():
+def main(args=None):
     try:
         with calibration_studio() as studio:
             if studio is None and not sys.stdin.isatty():
                 console.print("请打开校准网页或在交互终端中运行校准。", style="bright_red")
                 return 1
-            if preview(studio):
-                return calibrate(sys.argv[1:], studio)
+            options = sys.argv[1:] if args is None else args
+            return calibrate(options, studio)
     except KeyboardInterrupt:
         pass
     except (OSError, RuntimeError, ValueError, yaml.YAMLError, termios.error) as exc:
         console.print(f"校准失败：{exc}", style="bright_red")
         return 1
-    console.print("已取消，未启动正式校准。", style="bright_yellow")
+    console.print("已取消，原校准结果不变。", style="bright_yellow")
     return 0
 
 

@@ -4,22 +4,20 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
 import yaml
 
-from .devices import binding, realsense
+from .devices import binding
 from .capture import capture_config, frame_check
 from .dataset import export_config, sync_config, sync_output
-from .common import host, tools_env
+from .common import docker, host, tools_env
 from .ros import view
 from .common.ui import console, section
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
-INSTALL = ROOT / ".venv/install"
-NOETIC = ROOT / ".venv/native/opt/ros/noetic"
 app = typer.Typer(
     name="pika",
     help="安装与运行 Pika Sense 数据采集工具。",
@@ -33,58 +31,89 @@ def _launch_view(package, filename, *args):
     _ros("roslaunch", view.launch_file(package, filename), *args)
 
 
-def _ros_command(*args):
-    for prefix in (NOETIC, INSTALL):
-        if not (prefix / "local_setup.bash").is_file():
-            raise typer.BadParameter("未找到 ROS 环境，请先运行 uv run pika install。")
-    return ["bash", SCRIPTS / "ros/run.sh", *args]
+def _ros_command(*args, **options):
+    return docker.command(*args, **options)
 
 
-def _ros(*args, cwd=None):
-    command = _ros_command(*args)
-    if cwd is not None:
-        os.chdir(cwd)
-    # exec replaces Python before it can flush redirected installer output.
+def _ros(*args, **options):
+    command = _ros_command(*args, **options)
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execv("/bin/bash", command)
+    os.execvp(command[0], command)
 
 
-@app.command()
-def install():
-    """安装 ROS、Pika、LeRobot、Rerun 和 Pinocchio，按提示选择是否安装 RealSense SDK。"""
-    host.check_host()
-    install_sdk = realsense.confirm_install()
+def _finish_docker():
+    section("Docker 镜像  ·  Ubuntu 20.04")
     try:
-        section("Ubuntu 系统依赖")
-        host.install_packages()
-        section("ROS Noetic 和 Pika")
-        subprocess.run([sys.executable, "-I", SCRIPTS / "install/install_native.py"], check=True)
-        console.print("ROS Noetic 和 Pika 已安装到 .venv。", style="bright_green")
-        section("LeRobot 和 Rerun")
-        tools_env.install()
-        section("Pinocchio 双臂运动学")
-        tools_env.install_kinematics()
-        if install_sdk:
-            section("RealSense SDK  ·  编译与安装")
-            realsense.install_sdk()
+        docker.build()
     except (subprocess.CalledProcessError, OSError) as exc:
-        typer.echo(f"安装未完成：{exc}", err=True)
+        typer.echo(f"镜像构建失败：{exc}\n重试命令：uv run pika docker-setup", err=True)
         raise typer.Exit(1) from exc
     section("安装检查")
     check()
 
 
+@app.command("docker-setup")
+def docker_setup():
+    """配置 Docker 权限，构建镜像并检查 ROS1 环境。"""
+    host.check_host()
+    section("Docker 权限")
+    try:
+        if not docker.ensure_access():
+            console.print("已取消 Docker 配置。", style="bright_yellow")
+            return
+    except (subprocess.CalledProcessError, OSError) as exc:
+        typer.echo(f"Docker 配置失败：{exc}", err=True)
+        raise typer.Exit(1) from exc
+    _finish_docker()
+
+
+@app.command()
+def install():
+    """安装 Docker 版 ROS1、Pika、LeRobot、Rerun 和 Pinocchio。"""
+    host.check_host()
+    failed = False
+    try:
+        section("Ubuntu 系统依赖")
+        host.install_packages()
+        section("Docker 权限")
+        try:
+            ready = docker.ensure_access(installing=True)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            console.print(f"Docker 配置失败：{exc}", style="bright_red")
+            ready, failed = False, True
+        if not ready:
+            console.print("暂跳过 Docker 配置，继续安装其他依赖。", style="bright_yellow")
+        section("ROS Noetic 和 Pika")
+        subprocess.run([sys.executable, "-I", SCRIPTS / "install/install_native.py"], check=True)
+        console.print("ROS Noetic 和 Pika 运行包已就绪，使用 Docker 启动。", style="bright_green")
+        section("LeRobot 和 Rerun")
+        tools_env.install()
+        section("Pinocchio 双臂运动学")
+        tools_env.install_kinematics()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        typer.echo(f"安装未完成：{exc}", err=True)
+        raise typer.Exit(1) from exc
+    if ready:
+        return _finish_docker()
+    section("安装结果")
+    console.print("其他依赖已安装。", style="bright_green")
+    console.print("运行 ROS1 前，请完成 Docker 权限配置、镜像构建和安装检查。")
+    console.print("uv run pika docker-setup", style="bold bright_blue")
+    if failed:
+        raise typer.Exit(1)
+
+
 @app.command()
 def check():
     """检查 ROS 节点和动态库，无需连接硬件。"""
-    _ros("python", SCRIPTS / "install/check.py")
+    _ros("python", SCRIPTS / "install/check.py", hardware=False)
 
 
 @app.command()
 def smoke():
     """启动临时 ROS 主节点，测试消息收发。"""
-    _ros("python", ROOT / "tests/manual/ros_smoke.py")
+    _ros("python", ROOT / "tests/manual/ros_smoke.py", hardware=False)
 
 
 @app.command()
@@ -107,8 +136,8 @@ def calibrate(
     force: bool = typer.Option(False, "--force", help="首次校准或更改基站数量、频道时使用。"),
 ):
     """预览定位器和基站方位，按 Y 开始基站校准。"""
-    args = ["--force-calibrate"] if force else []
-    _ros("python", "-m", "pika_data_collection.devices.calibration", *args, cwd=INSTALL / "lib")
+    from .devices import calibration
+    raise typer.Exit(calibration.main(["--force-calibrate"] if force else []))
 
 
 @app.command()
@@ -121,6 +150,8 @@ def trackers(
         raise typer.BadParameter("请在 --motion 和 --view 中选择一个。")
     if view_only:
         return _launch_view("pika_locator", "get_code.launch")
+    if not motion:
+        binding.wait_for_trackers()
     args = ["--motion"] if motion else []
     _ros("python", "-m", "pika_data_collection.devices.tracking", *args)
 
@@ -186,7 +217,15 @@ def capture(
         except (OSError, subprocess.CalledProcessError) as exc:
             console.print(f"Rerun 安装失败，继续无预览采集：{exc}", style="bright_yellow")
             cfg["visualize"] = False
-    _ros("python", "-m", "pika_data_collection.capture.recording", json.dumps(cfg, ensure_ascii=False))
+    from .capture import live_preview
+    with live_preview.host_viewer(cfg) as channel:
+        if channel:
+            cfg["preview_socket"] = channel
+        else:
+            cfg["visualize"] = False
+        command = _ros_command("python", "-m", "pika_data_collection.capture.recording",
+                               json.dumps(cfg, ensure_ascii=False), dataset=cfg["datasetDir"])
+        raise typer.Exit(docker.run_capture(command))
 
 
 @app.command("check-data")
@@ -208,7 +247,8 @@ def sync():
         cfg = sync_config.load()
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    command = _ros_command("roslaunch", "data_tools", "run_data_sync.launch", *sync_config.launch_args(cfg))
+    command = _ros_command("roslaunch", "data_tools", "run_data_sync.launch", *sync_config.launch_args(cfg),
+                           hardware=False, interactive=False, dataset=cfg["datasetDir"])
     try:
         status = sync_output.run(command, cfg)
     except OSError as exc:
@@ -268,9 +308,11 @@ def model(port: int = typer.Option(8765, min=1, max=65535),
 
 @app.command("exec", context_settings={"allow_extra_args": True, "ignore_unknown_options": True,
                                        "allow_interspersed_args": False})
-def execute(ctx: typer.Context, command: str = typer.Argument(..., help="例如 rostopic list")):
+def execute(ctx: typer.Context, command: str = typer.Argument(..., help="例如 rostopic list"),
+            mount_ro: Optional[List[Path]] = typer.Option(None, "--mount-ro", exists=True, resolve_path=True,
+                                                        help="只读挂载额外的资源目录。")):
     """在项目 ROS 环境中运行命令。"""
-    _ros(command, *ctx.args)
+    _ros(command, *ctx.args, readonly=mount_ro or ())
 
 
 def main():

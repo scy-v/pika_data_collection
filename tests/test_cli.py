@@ -32,17 +32,30 @@ class PikaCommands(TestCase):
         self.ros = launch.start()
         self.addCleanup(launch.stop)
 
-    def test_calibration_modes(self):
+        build = patch.object(cli.docker, "build")
+        self.build = build.start()
+        self.addCleanup(build.stop)
+        command = patch.object(cli, "_ros_command")
+        self.command = command.start()
+        self.addCleanup(command.stop)
+        capture = patch.object(cli.docker, "run_capture", return_value=0)
+        self.run_capture = capture.start()
+        self.addCleanup(capture.stop)
+
+    @patch("pika_data_collection.devices.calibration.main", return_value=0)
+    def test_calibration_modes(self, calibrate):
         for options, args in [([], []), (["--force"], ["--force-calibrate"])]:
             with self.subTest(options=options):
                 result = self.runner.invoke(cli.app, ["calibrate", *options])
                 self.assertEqual(result.exit_code, 0, result.output)
-                self.ros.assert_called_once_with("python", "-m", "pika_data_collection.devices.calibration", *args, cwd=cli.INSTALL / "lib")
-                self.ros.reset_mock()
+                calibrate.assert_called_once_with(args)
+                calibrate.reset_mock()
 
-    def test_automatic_tracker_binding(self):
+    @patch.object(cli.binding, "wait_for_trackers")
+    def test_automatic_tracker_binding(self, wait):
         result = self.runner.invoke(cli.app, ["trackers"])
         self.assertEqual(result.exit_code, 0, result.output)
+        wait.assert_called_once_with()
         self.ros.assert_called_once_with("python", "-m", "pika_data_collection.devices.tracking")
 
     def test_motion_and_view_are_exclusive(self):
@@ -58,25 +71,53 @@ class PikaCommands(TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.ros.assert_called_once_with("roslaunch", "view.launch")
 
-    def test_install_always_sets_up_host_and_respects_sdk_choice(self):
-        for answer in (False, True):
-            with self.subTest(install_sdk=answer), patch.object(cli, "host") as host, \
-                    patch.object(cli, "realsense") as sdk, patch.object(cli.subprocess, "run") as run, \
-                    patch.object(cli.tools_env, "install") as install_tools, \
-                    patch.object(cli.tools_env, "install_kinematics") as install_ik:
-                sdk.confirm_install.return_value = answer
+    @patch.object(cli.docker, "ensure_access", return_value=True)
+    def test_install_without_sdk_prompt(self, access):
+        with patch.object(cli, "host") as host, patch("builtins.input") as prompt, \
+                patch.object(cli.subprocess, "run") as run, \
+                patch.object(cli.tools_env, "install") as install_tools, \
+                patch.object(cli.tools_env, "install_kinematics") as install_ik:
+            result = self.runner.invoke(cli.app, ["install"])
+            self.assertEqual(result.exit_code, 0, result.output)
+            prompt.assert_not_called()
+            host.check_host.assert_called_once()
+            host.install_packages.assert_called_once_with()
+            access.assert_called_once_with(installing=True)
+            self.build.assert_called_once_with()
+            run.assert_called_once_with(
+                [cli.sys.executable, "-I", cli.SCRIPTS / "install/install_native.py"], check=True)
+            install_tools.assert_called_once_with()
+            install_ik.assert_called_once_with()
+            self.ros.assert_called_once_with("python", cli.SCRIPTS / "install/check.py", hardware=False)
+
+    def test_deferred_docker_finishes_other_dependencies_first(self):
+        for error in (None, OSError("sudo failed")):
+            with self.subTest(error=error), patch.object(cli, "host"), \
+                    patch.object(cli.docker, "ensure_access", return_value=False, side_effect=error), \
+                    patch.object(cli.subprocess, "run") as stage, patch.object(cli, "tools_env") as tools:
                 result = self.runner.invoke(cli.app, ["install"])
-                self.assertEqual(result.exit_code, 0, result.output)
-                host.check_host.assert_called_once()
-                host.setup_usb.assert_not_called()
-                host.install_packages.assert_called_once()
-                run.assert_called_once_with(
-                    [cli.sys.executable, "-I", cli.SCRIPTS / "install/install_native.py"], check=True)
-                install_tools.assert_called_once_with()
-                install_ik.assert_called_once_with()
-                self.assertEqual(sdk.install_sdk.call_count, int(answer))
-                self.ros.assert_called_once_with("python", cli.SCRIPTS / "install/check.py")
-                self.ros.reset_mock()
+                self.assertEqual(result.exit_code, 1 if error else 0, result.output)
+                stage.assert_called_once()
+                tools.install.assert_called_once_with()
+                tools.install_kinematics.assert_called_once_with()
+                self.assertTrue(result.output.rstrip().endswith("uv run pika docker-setup"))
+                self.build.assert_not_called()
+                self.ros.assert_not_called()
+
+    def test_docker_setup_only_finishes_docker(self):
+        with patch.object(cli, "host") as host, patch.object(cli, "tools_env") as tools, \
+                patch.object(cli.docker, "ensure_access", side_effect=[False, True]):
+            result = self.runner.invoke(cli.app, ["docker-setup"])
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.build.assert_not_called()
+            self.ros.assert_not_called()
+            result = self.runner.invoke(cli.app, ["docker-setup"])
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.build.assert_called_once_with()
+            self.ros.assert_called_once_with("python", cli.SCRIPTS / "install/check.py", hardware=False)
+            host.install_packages.assert_not_called()
+            tools.install.assert_not_called()
+            tools.install_kinematics.assert_not_called()
 
     def test_kinematics_is_independent_of_ros(self):
         with patch.object(cli.tools_env, "execute_kinematics") as run:
@@ -86,29 +127,30 @@ class PikaCommands(TestCase):
         self.ros.assert_not_called()
 
     def test_failed_host_install_is_not_reported_as_success(self):
-        with patch.object(cli, "host") as host, patch.object(cli, "realsense") as sdk:
+        with patch.object(cli, "host") as host:
             host.install_packages.side_effect = cli.subprocess.CalledProcessError(1, "apt-get")
             result = self.runner.invoke(cli.app, ["install"])
         self.assertEqual(result.exit_code, 1)
-        sdk.install_sdk.assert_not_called()
+        self.build.assert_not_called()
         self.ros.assert_not_called()
 
+    @patch.dict("os.environ", DISPLAY="", WAYLAND_DISPLAY="")
     def test_capture_forms(self):
         for args, mode in [(["--episode", "0"], "single"), (["0"], "single"), (["-e", "0", "--multi"], "multi")]:
             with self.subTest(args=args):
                 result = self.runner.invoke(cli.app, ["capture", *args, "--dir", str(self.root)])
                 self.assertEqual(result.exit_code, 0, result.output)
-                self.assertEqual(json.loads(self.ros.call_args.args[-1]),
-                                 dict(self.defaults, type=f"{mode}_pika", episodeIndex=0))
+                self.assertEqual(json.loads(self.command.call_args.args[-1]),
+                                 dict(self.defaults, type=f"{mode}_pika", episodeIndex=0, visualize=False))
 
     def test_capture_yaml_only(self):
         cfg = dict(self.defaults, type="multi_pika", useService=True, camera_fps=30, visualize=False)
         self.config.write_text(json.dumps(cfg))
         result = self.runner.invoke(cli.app, ["capture"])
         self.assertEqual(result.exit_code, 0, result.output)
-        self.ros.assert_called_once_with("python", "-m", "pika_data_collection.capture.recording",
-                                         json.dumps(cfg, ensure_ascii=False))
-        args = cli.capture_config.launch_args(json.loads(self.ros.call_args.args[-1]))
+        self.command.assert_called_once_with("python", "-m", "pika_data_collection.capture.recording",
+                                             json.dumps(cfg, ensure_ascii=False), dataset=str(self.root))
+        args = cli.capture_config.launch_args(json.loads(self.command.call_args.args[-1]))
         self.assertIn("useService:=true", args)
         self.assertIn("instructions:=[测试,put down]", args)
         self.assertEqual(len(args), 9)
@@ -129,7 +171,7 @@ class PikaCommands(TestCase):
         with patch.object(cli.capture_config, "ROOT", self.root):
             result = self.runner.invoke(cli.app, ["capture"])
         self.assertEqual(result.exit_code, 0, result.output)
-        cfg = json.loads(self.ros.call_args.args[-1])
+        cfg = json.loads(self.command.call_args.args[-1])
         self.assertEqual(cfg["episodeIndex"], 30)
         self.assertEqual(cfg["datasetDir"], str(session))
         (session / "episode30").mkdir()
@@ -309,4 +351,4 @@ class PikaCommands(TestCase):
     def test_exec_preserves_child_options(self):
         result = self.runner.invoke(cli.app, ["exec", "rostopic", "--help"])
         self.assertEqual(result.exit_code, 0, result.output)
-        self.ros.assert_called_once_with("rostopic", "--help")
+        self.ros.assert_called_once_with("rostopic", "--help", readonly=())

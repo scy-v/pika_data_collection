@@ -309,7 +309,8 @@ def build(source, ur, raw, out, original_head=False):
     dual = source / "pika_data_ik_replay_dual_ur5e"
     xacro = dual / "urdf/dual_ur5e_with_pika_grippers.urdf.xacro"
     xml = subprocess.check_output([
-        "bash", "scripts/ros/run.sh", "env", f"ROS_PACKAGE_PATH={dual}:{ur}",
+        "uv", "run", "pika", "exec", "--mount-ro", str(dual), "--mount-ro", str(ur),
+        "env", f"ROS_PACKAGE_PATH={dual}:{ur}",
         "python", ".venv/native/opt/ros/noetic/bin/xacro", str(xacro), "animate_grippers:=true"
     ], cwd=ROOT)
     robot = ET.fromstring(xml)

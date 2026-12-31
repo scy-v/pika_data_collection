@@ -23,11 +23,11 @@ cd pika_data_collection
 
 ## 3. 安装项目依赖
 
+- 自动安装并配置 Docker，在 Ubuntu 20.04 容器中构建 ROS1 Noetic 运行环境，并安装项目所需的全部依赖。
+
 ```bash
 uv run pika install
 ```
-
-- RealSense SDK 默认保留现有版本。输入 `y` 安装 2.55.1，可能覆盖已有文件。
 
 ## 4. 配置 Pika Sense 设备
 
@@ -52,7 +52,7 @@ uv run pika trackers            # 绑定后接回两个 Pika Sense 再运行
 ### 5.2 执行校准
 
 - 运行命令后，按[基站校准规则](docs/calibration_zh.md)摆放参考 Pika Sense，保持静止，按 **Y** 校准或 **N** 取消。
-- 以桌沿为参考进行基站校准，便于后续开展运动学检查。
+- 以桌沿为参考进行基站校准，便于后续开展运动学检查。请确保 Pika Sense 的校准高度低于后续数据采集过程中的最低操作高度，以降低自动地面修正导致世界坐标系偏移的风险。
 
 ```bash
 uv run pika calibrate --force   # 首次校准、增减基站或切换频道

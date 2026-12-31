@@ -42,8 +42,7 @@ class Visualization(TestCase):
 
     def test_slow_viewer_only_keeps_latest_image(self):
         blocked, release, delivered = Event(), Event(), Event()
-        viewer, bridge = Mock(), Mock()
-        viewer.poll.return_value = bridge.poll.return_value = None
+        stream = Mock()
         received = []
 
         def write(chunk):
@@ -55,15 +54,14 @@ class Visualization(TestCase):
                 if chunk == b"latest":
                     delivered.set()
 
-        bridge.stdin.write.side_effect = write
+        stream.sendall.side_effect = write
         ros = Mock()
         key = ("left", "color")
         with TemporaryDirectory() as tmp, patch.dict("sys.modules", rospy=ros), \
                 patch.dict("os.environ", DISPLAY=":1"), patch.object(live_preview, "LOG", Path(tmp) / "log"), \
                 patch.object(live_preview, "topics", return_value=[("/color", object, key)]), \
-                patch.object(live_preview, "stop"), \
-                patch.object(live_preview.subprocess, "Popen", side_effect=[viewer, bridge]):
-            with live_preview.preview({"type": "multi_pika"}):
+                patch.object(live_preview.socket, "socket", return_value=stream):
+            with live_preview.preview({"type": "multi_pika", "preview_socket": "test"}):
                 receive = ros.Subscriber.call_args.args[2]
 
                 def publish(data):

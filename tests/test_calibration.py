@@ -17,6 +17,17 @@ def pose(yaw):
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_cancel_stops_only_its_own_locator_with_a_daemon_timeout(self):
+        with patch.object(cal.docker, "command") as launch, patch.object(cal.docker, "client") as client, \
+                patch.object(cal.subprocess, "Popen") as popen:
+            with self.assertRaises(cal.ReferenceChanged), cal.locator([], Path("/tmp")) as child:
+                child.poll.return_value = None
+                raise cal.ReferenceChanged()
+            name = launch.call_args.kwargs["name"]
+            client.assert_called_once_with("stop", "--time", "1", name)
+            child.communicate.assert_called_once_with(timeout=3)
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+
     def test_wait_for_reference_before_showing_confirmation(self):
         panel = cal.preview_text([], None).plain
         self.assertIn("按 N", panel)
@@ -125,16 +136,49 @@ class CalibrationTests(unittest.TestCase):
 
     @patch.object(cal, "calibration_studio", return_value=cal.nullcontext(None))
     @patch.object(cal.sys.stdin, "isatty", return_value=True)
-    @patch.object(cal, "calibrate", return_value=0)
-    @patch.object(cal, "preview")
-    def test_only_confirmation_starts_calibration(self, preview, start, isatty, studio):
-        with patch.object(cal.sys, "argv", ["calibration", "--force-calibrate"]):
-            preview.return_value = False
-            self.assertEqual(cal.main(), 0)
-            start.assert_not_called()
-            preview.return_value = True
-            self.assertEqual(cal.main(), 0)
-            start.assert_called_once_with(["--force-calibrate"], None)
+    @patch.object(cal, "locator")
+    @patch.object(cal, "preview", return_value=None)
+    def test_cancel_discards_preview(self, preview, locator, isatty, studio):
+        with patch.object(cal, "show_calibration") as show:
+            self.assertEqual(cal.main(["--force-calibrate"]), 0)
+            show.assert_not_called()
+            locator.assert_called_once()
+            locator.return_value.__exit__.assert_called_once()
+
+    def test_web_cancel_preserves_existing_calibration(self):
+        studio = Mock()
+        studio.publish.side_effect = ["n", None]
+        with TemporaryDirectory() as folder, patch.dict(cal.os.environ, XDG_CONFIG_HOME=folder), \
+                patch.object(cal, "locator") as locator, patch.object(cal, "save_solution") as save, \
+                patch.object(cal.sys.stdin, "isatty", return_value=False), \
+                patch.object(cal.select, "select", return_value=([], [], [])):
+            target = Path(folder) / "libsurvive/config.json"
+            target.parent.mkdir()
+            target.write_text("previous world")
+            self.assertEqual(cal.calibrate([], studio), 0)
+            self.assertEqual(target.read_text(), "previous world")
+            self.assertEqual(studio.publish.call_args.args[0]["phase"], "cancelled")
+            self.assertNotIn("--force-calibrate", locator.call_args.args[0])
+            save.assert_not_called()
+
+    def test_failed_attempt_preserves_previous_world(self):
+        with TemporaryDirectory() as folder, patch.dict(cal.os.environ, XDG_CONFIG_HOME=folder):
+            path = Path(folder) / "libsurvive/config.json"
+            path.parent.mkdir()
+            path.write_text("previous world")
+            with cal.staged_config() as files:
+                files[0].write_text('"lighthouse0":{"id":"14","pose":[0,1,2,1,0,0,0],"PositionSet":"1"}')
+                monitor = cal.Monitor(False)
+                monitor.reference = 14
+                monitor.frame = cal.WorldFrame.confirm([0, 0, 0], [0, 1, 2], [0])
+                self.assertEqual(path.read_text(), "previous world")
+                with patch.object(cal, "save_table_edge", side_effect=OSError), self.assertRaises(OSError):
+                    cal.save_solution(files, 45, monitor)
+                self.assertEqual(path.read_text(), "previous world")
+                with patch.object(cal, "save_table_edge") as save:
+                    cal.save_solution(files, 45, monitor)
+                    save.assert_called_once_with(45)
+                    self.assertIn('"floor-offset":"0.000000000000"', path.read_text())
 
 
 class CalibrationSceneTests(unittest.TestCase):
@@ -148,9 +192,9 @@ class CalibrationSceneTests(unittest.TestCase):
         self.addCleanup(clock.stop)
 
     def feed(self, monitor, dual=False):
-        monitor.update('0.01 T20 CONFIG {"device_serial_number":"LHR-ABCDEF12"}')
+        monitor.update('0.01 T20 CONFIG {"imu":{"position":[0,0,0]},"device_serial_number":"LHR-ABCDEF12"}')
         if dual:
-            monitor.update('0.01 T21 CONFIG {"device_serial_number":"LHR-ABCDEF13"}')
+            monitor.update('0.01 T21 CONFIG {"imu":{"position":[0,0,0]},"device_serial_number":"LHR-ABCDEF13"}')
         monitor.update("0.02 3 LH_POSE 0 0 1 1 0 0 0 33")
         monitor.update("Info: Best object for fixing was T20 (0)")
         monitor.update("Info: Global solve with 2 scenes for 0 with error of 12.3/4.56")
@@ -199,28 +243,115 @@ class CalibrationSceneTests(unittest.TestCase):
             monitor.stability.status(monitor, 10)
             self.assertAlmostEqual(cal.table_edge_angle(monitor), expected)
 
-    def test_browser_stop_forwards_sigint_without_saving_unstable_angle(self):
-        monitor = cal.Monitor(False, cal.Stability())
-        stop = Mock()
+    def test_web_confirmation_reuses_process_and_keeps_partial_line(self):
         studio = Mock()
-        studio.controls.stop.is_set.return_value = True
-        with patch.object(cal, "console", is_terminal=False), patch.object(cal, "save_table_edge") as save, \
-                patch.object(cal.select, "select", side_effect=[([], [], []), ([1], [], [])]), \
-                patch.object(cal.os, "read", return_value=b""):
-            cal.show_calibration(Mock(), monitor, studio, stop)
-            stop.assert_called_once_with(cal.signal.SIGINT, None)
+        studio.controls.stop.is_set.side_effect = [False, False, True, True]
+        studio.publish.side_effect = lambda frame: "y" if frame["phase"] == "preview" else None
+        payload = (b'0.01 T20 CONFIG {"device_serial_number":"LHR-ABCDEF12","imu":{"position":[0,0,0]}}\n'
+                   b'Info: Best object for fixing was T20 (0)\n'
+                   b'Info: Global solve with 2 scenes for 0 with error of 12.3/4.56\n'
+                   b'Info: Using LH 0 (0000000e) as reference lighthouse\n'
+                   b'0.10 14 LH_POSE 2 1 5 1 0 0 0 14\n0.12 SPHERE T20_2 0.05 255\n'
+                   b'0.20 T20 POSE 1 2 3 1 0 0 0\n0.21 T20 PO')
+        with patch.object(cal, "locator") as locator, patch.object(cal, "save_solution") as save, \
+                patch.object(cal.sys.stdin, "isatty", return_value=False), \
+                patch.object(cal.select, "select", side_effect=lambda fds, *_: (fds, [], [])), \
+                patch.object(cal.os, "read", side_effect=[payload, b'SE 1 2 3 1 0 0 0\n']), \
+                patch.object(cal, "show_calibration", wraps=cal.show_calibration) as show:
+            self.assertEqual(cal.calibrate(["--force-calibrate"], studio), 0)
+            locator.assert_called_once()
+            self.assertIn("--force-calibrate", locator.call_args.args[0])
+            locator.return_value.__exit__.assert_called_once()
+            self.assertTrue(studio.publish.call_args.args[0]["world"])
+            monitor = show.call_args.args[1]
+            self.assertEqual(monitor.stability.samples["T20"][0][0], 0.21)
             save.assert_not_called()
+
+    def test_confirmation_locks_pair_and_converts_new_samples(self):
+        monitor = cal.Monitor(False)
+        self.feed(monitor, dual=True)
+        monitor.confirm(10)
+        self.assertTrue(monitor.scene(10)["world"])
+        self.assertFalse(monitor.stability.samples)
+        monitor.update("Info: Best object for fixing was T21 (0)")
+        monitor.update("Info: Using LH 1 (00000010) as reference lighthouse")
+        self.assertEqual(monitor.reference_pair(), ("LHR-ABCDEF12", 14))
+        for i in range(3, 36):
+            for tag in ("T20", "T21"):
+                monitor.update(f"{i/10:.2f} {tag} POSE " + " ".join(map(str, pose(0))))
+        monitor.stability.status(monitor, 10)
+        self.assertAlmostEqual(cal.table_edge_angle(monitor), -45)
+        frame = monitor.scene(10)
+        self.assertAlmostEqual(frame["stations"][1]["pose"][0], 0)
+        self.assertAlmostEqual(frame["stations"][1]["pose"][1], 2**.5)
+        self.assertAlmostEqual(frame["senses"][0]["tracker"][0], 0)
+        self.assertAlmostEqual(frame["angle"], -45)
+        with self.assertRaises(cal.ReferenceChanged):
+            monitor.update('4.01 T20 CONFIG {"device_serial_number":"LHR-ABCDEF13"}')
+
+    def test_factory_offset_and_floor_applied_exactly_once(self):
+        offset = cal.imu_offset({"head": {"plus_x": [1, 0, 0], "plus_z": [0, 0, -1],
+                                          "position": [0, 0, -.0015]},
+                                 "imu": {"position": [.01376034, -.00313554, .00624996]}})
+        imu = cal.imu_pose((.000980, .013775, -.008414, -.121103, -.677185, .714461, .127673), offset)
+        self.assertLess(max(map(abs, imu[:3])), .0001)
+        frame = cal.WorldFrame.confirm([1, 2, 3], [2, 2, 5], [3, 2.98])
+        station = (2, 2, 5, 1, 0, 0, 0)
+        disabled = '"lighthouse1":{"PositionSet":"0","pose":[0,0,0,0,0,0,0]}'
+        raw = ('"floor-offset":"-0.8"\n"lighthouse0":{"id":"14","PositionSet":"1",'
+               '"pose":[2,2,5,1,0,0,0],"OOTXSet":"1"}\n' + disabled)
+        saved = frame.station_config(raw, {14})
+        self.assertIn(disabled, saved)
+        self.assertIn('"floor-offset":"-0.020000000000"', saved)
+        pose = json.loads(saved.splitlines()[1].split(":", 1)[1])["pose"]
+        self.assertAlmostEqual(float(pose[2]), 2)
+        self.assertAlmostEqual(frame.apply(station)[2], 2.02)
+        self.assertAlmostEqual(float(pose[6]), 2**-.5)
+        for invalid in (raw[:-1], raw.replace('"14"', '"12"')):
+            with self.assertRaises(ValueError):
+                frame.station_config(invalid, {14})
+
+    def test_missing_imu_stale_samples_and_device_reset(self):
+        monitor = cal.Monitor(False)
+        self.feed(monitor)
+        with self.assertRaisesRegex(RuntimeError, "中断"):
+            monitor.confirm(11)
+        monitor.offsets.clear()
+        with self.assertRaisesRegex(RuntimeError, "IMU"):
+            monitor.confirm(10)
+        self.assertIsNone(monitor.frame)
+        self.feed(monitor)
+        monitor.confirm(10)
+        with self.assertRaises(cal.ReferenceChanged):
+            monitor.update("Info: Reset calibration")
+
+    def test_reference_follows_serial_not_solver_tag(self):
+        monitor = cal.Monitor(False, cal.Stability())
+        self.feed(monitor, dual=True)
+        self.assertEqual(monitor.reference_pair(), ("LHR-ABCDEF12", 14))
+        monitor.update('0.30 T20 CONFIG {"device_serial_number":"LHR-ABCDEF13"}')
+        self.assertEqual(monitor.reference_pair(), ("LHR-ABCDEF13", 14))
+
+    def test_refinement_recovers_only_the_confirmed_cached_station(self):
+        monitor = cal.Monitor(False, cal.Stability(), reuse_world=True)
+        monitor.update("0.01 14 LH_POSE 2 1 5 0 1 0 0 14")
+        monitor.update("0.02 10 LH_POSE 3 0 5 1 0 0 0 16")
+        monitor.update("Info: Best object for fixing was T20 (0)")
+        monitor.update("Info: Global solve with 2 scenes for 0 with error of 12.3/4.56")
+        self.assertFalse(monitor.stations)
+        monitor.update("Info: Using LH 0 (0000000e) as reference lighthouse")
+        self.assertEqual(list(monitor.stations), [14])
 
     def test_stable_terminal_calibration_writes_angle_without_browser(self):
         monitor = cal.Monitor(False, cal.Stability())
         self.feed(monitor)
         for i in range(3, 36):
             monitor.update(f"{i/10:.2f} T20 POSE " + " ".join(map(str, pose(135))))
-        with patch.object(cal, "console", is_terminal=False), patch.object(cal, "save_table_edge") as save, \
+        with patch.object(cal, "console", is_terminal=False), patch.object(cal, "save_solution") as save, \
                 patch.object(cal.select, "select", side_effect=[([], [], []), ([1], [], [])]), \
                 patch.object(cal.os, "read", return_value=b""):
-            cal.show_calibration(Mock(), monitor)
-            save.assert_called_once_with(-45.0)
+            cal.show_calibration(Mock(), monitor, None, lambda: False, (), b"")
+            save.assert_called_once_with((), -45.0, monitor)
 
     def test_angle_yaml_preserves_flags_and_comments(self):
         with TemporaryDirectory() as folder, patch.object(cal, "CALIBRATE_CONFIG", Path(folder) / "calibrate.yaml"):
@@ -231,7 +362,7 @@ class CalibrationSceneTests(unittest.TestCase):
             cal.save_table_edge(43.21)
             self.assertEqual(path.read_text(), flags + "table_edge_angle_deg: 43.21\n")
 
-    def test_formal_world_requires_its_own_solve_and_samples(self):
+    def test_stability_requires_valid_solve_and_fresh_samples(self):
         monitor = cal.Monitor(False, cal.Stability())
         monitor.update("0.01 14 LH_POSE 1 4 3 1 0 0 0 14")
         self.assertEqual(monitor.scene(10)["phase"], "calibrating")

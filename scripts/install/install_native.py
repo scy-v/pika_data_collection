@@ -95,7 +95,9 @@ def install_noetic():
     manifest = Path(__file__).with_name("native.sha256")
     marker = native / ".manifest"
     version = digest(manifest)
-    if installed(marker, version, native / "opt/ros/noetic/local_setup.bash"):
+    noetic = native / "opt/ros/noetic"
+    if (installed(marker, version, noetic / "local_setup.bash")
+            and (noetic / "lib/x86_64-linux-gnu/librealsense2.so.2.50").is_file()):
         console.print("ROS Noetic 和本地库已就绪。", style="bright_green")
         return
     entries = manifest.read_text().splitlines()

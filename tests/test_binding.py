@@ -164,6 +164,23 @@ class BindingTests(TestCase):
         self._launch_view.assert_not_called()
         self.run.assert_not_called()
 
+    def test_trackers_enumerate_before_docker_starts(self):
+        self.bind_pair()
+        codes = {"left": "LHR-ABCDEF12", "right": "LHR-12345678"}
+        with patch.object(binding, "wired_trackers", side_effect=[None, codes]) as scan, \
+                patch.object(binding.time, "sleep") as sleep, patch.object(cli, "_ros") as run:
+            run.side_effect = lambda *args: self.assertEqual(scan.call_count, 2)
+            self.assertIn("等待左右定位器", self.invoke("trackers"))
+            sleep.assert_called_once()
+            run.assert_called_once()
+
+    def test_tracker_wait_is_bounded_for_wireless_fallback(self):
+        self.bind_pair()
+        with patch.object(binding.time, "monotonic", side_effect=[0, 0, 7]), \
+                patch.object(binding.time, "sleep") as sleep, redirect_stdout(StringIO()):
+            binding.wait_for_trackers()
+            sleep.assert_called_once()
+
     def test_wired_trackers_use_hubs_and_verify_before_save(self):
         self.bind_pair()
         units = binding.load_pair()

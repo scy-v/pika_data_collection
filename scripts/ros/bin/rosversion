@@ -1,0 +1,6 @@
+#!/usr/bin/python3
+"""Use the container interpreter instead of the host uv entry point."""
+from rospkg.rosversion import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

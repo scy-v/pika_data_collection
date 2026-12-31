@@ -48,6 +48,7 @@ uv run pika trackers            # 绑定后接回两个 Pika Sense 再运行
 ### 5.1 连接定位器并部署基站
 
 - 按[基站指南](https://agilexsupport.yuque.com/staff-hso6mo/peoot3/hnucmoa1c1ti96rx)连接定位器并部署基站，确保定位器静止且无遮挡。
+- 建议将两个基站左右对称地布置在操作区域前方，也可根据实际场地灵活调整。
 
 ### 5.2 执行校准
 

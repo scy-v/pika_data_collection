@@ -48,6 +48,7 @@ uv run pika trackers            # Run after reconnecting both devices
 ### 5.1 Connect trackers and set up base stations
 
 - Follow the [base station guide](https://agilexsupport.yuque.com/staff-hso6mo/peoot3/hnucmoa1c1ti96rx) to connect the trackers and set up the base stations. Keep the trackers still and unobstructed.
+- We recommend placing the two base stations symmetrically in front of the work area. You can adjust their positions to suit your setup.
 
 ### 5.2 Run calibration
 
